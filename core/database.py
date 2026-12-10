@@ -107,6 +107,42 @@ _INDEXES = (
     # `text:` is ILIKE '%...%' over what the photos say.
     ("ix_photo_texts_trgm",
      "CREATE INDEX ix_photo_texts_trgm ON photo_texts USING gin (text gin_trgm_ops)"),
+    # What each stage of the agent has left to do (agent/stages.py). The agent
+    # asks every stage on every turn of its loop, and in an indexed library
+    # the answer is "nothing" nearly always. Without these each question walked
+    # the whole table: with 177,000 rows, most of them on a share that was
+    # away, an idle agent kept Postgres at 90% of a core. A partial index
+    # holds only the rows a stage still has to do, so "nothing" costs a
+    # look at an empty index.
+    #
+    # The predicates compare columns with each other and with constants that
+    # are written into the SQL (`IS false`, `IS NULL`), never with a bound
+    # parameter. psycopg prepares a statement once it has run five times, and
+    # a generic plan cannot prove that `kind = $1` implies `kind = 'video'`,
+    # so a predicate like that would be used for a few turns and then never.
+    # A stage that also filters on the kind gets the kind as the first key
+    # column instead, where a parameter works.
+    ("ix_photos_todo_meta",
+     ("CREATE INDEX ix_photos_todo_meta ON photos (sort_at DESC, id DESC) "
+      "WHERE meta_sig <> sig AND offloaded_at IS NULL")),
+    ("ix_photos_todo_thumbs",
+     "CREATE INDEX ix_photos_todo_thumbs ON photos (sort_at DESC, id DESC) WHERE thumb_sig <> sig"),
+    ("ix_photos_todo_nsfw",
+     ("CREATE INDEX ix_photos_todo_nsfw ON photos (sort_at DESC, id DESC) "
+      "WHERE nsfw_sig <> sig AND is_companion IS false")),
+    # Videos never get faces, so their faces_sig never matches: they sit in
+    # this index for good, behind the kind, and a search for photos skips them.
+    ("ix_photos_todo_faces",
+     ("CREATE INDEX ix_photos_todo_faces ON photos (kind, sort_at DESC, id DESC) "
+      "WHERE faces_sig <> sig AND is_companion IS false AND superseded_by IS NULL")),
+    ("ix_photos_todo_ocr",
+     ("CREATE INDEX ix_photos_todo_ocr ON photos (kind, sort_at DESC, id DESC) "
+      "WHERE ocr_sig <> sig AND is_companion IS false AND superseded_by IS NULL")),
+    # Storyboards, browser copies and small copies are for videos only, and a
+    # photo never has any, so a predicate on their sig would hold every photo.
+    # The videos, newest first, are a tenth of the table and do for all three.
+    ("ix_photos_kind_timeline",
+     "CREATE INDEX ix_photos_kind_timeline ON photos (kind, sort_at DESC, id DESC)"),
 )
 
 _COLUMNS = (

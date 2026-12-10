@@ -8,7 +8,10 @@ say "not running" exactly when it is running hardest.
 
 The pending counts are one pass of filtered COUNTs over the photos table,
 cheap at 25,000 rows but not free, so they are refreshed every ten seconds,
-not every beat.
+not every beat. While the agent is idle they cannot change unless it starts
+working again, which ends the idle phase, so then once a minute is plenty.
+At 177,000 rows the pass is half a second, and every ten seconds that was
+5% of a core spent on counting zeros.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from .log import log
 
 BEAT = 2.0
 COUNT_EVERY = 10.0
+COUNT_IDLE_EVERY = 60.0
 KEY = "agent.status"
 
 
@@ -57,6 +61,7 @@ class Heartbeat:
         self.job_ids = job_ids
         self.pending: dict = {}
         self._counted = 0.0
+        self._counted_idle = False      # whether the agent was idle at that count
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._failing = False
@@ -76,10 +81,15 @@ class Heartbeat:
         from .pipeline import pending
 
         now = time.monotonic()
-        if now - self._counted >= COUNT_EVERY or not self.pending:
+        idle = self.phase() == "idle"
+        # Counted again at once when the agent goes idle, so the UI shows the
+        # zeros the last batch left and not what was left ten seconds before.
+        every = COUNT_IDLE_EVERY if idle else COUNT_EVERY
+        if not self.pending or idle != self._counted_idle or now - self._counted >= every:
             with SessionLocal() as db:
                 self.pending = pending(db, self.settings)
             self._counted = now
+            self._counted_idle = idle
         write(self.value())
         jobs.heartbeat(self.job_ids())
 

@@ -11,10 +11,13 @@
     python -m agent.main --reindex thumbs   # make a stage pending again, exit
                                             # (with --once: and run it now)
 
-The loop, roughly every second: claim queued jobs; scan when it is time (every
-``agent.scan_interval`` seconds, every 30 while a sync is downloading, and
-right after one finishes); run one small batch of each pipeline stage. A heartbeat
-thread tells the UI the agent is alive whatever the loop is busy with.
+The loop, one turn after another while there is work: claim queued jobs; scan
+when it is time (every ``agent.scan_interval`` seconds, every 30 while a sync
+is downloading, and right after one finishes); run one small batch of each
+pipeline stage. When a turn finds nothing to do, the next one waits a second,
+then two, four and so on up to ``IDLE_MAX``, and a queued job, a scan that is
+due or a video being converted ends the wait at once (see ``idle_wait``). A
+heartbeat thread tells the UI the agent is alive whatever the loop is busy with.
 
 Everything that talks to iCloud (a sync, the album refresh that follows it,
 a delete, offloading old videos and fetching one back) runs on one thread of
@@ -63,6 +66,15 @@ PURGE_EVERY = 24 * 3600.0
 # right after every sync. Each time is a listing of all of iCloud, which
 # iCloud rate-limits, so not every hour.
 OFFLOAD_EVERY = 6 * 3600.0
+# The longest wait between two turns that found nothing to do. Every turn asks
+# each stage for work, and in a library of 177,000 rows that was a second of
+# Postgres per turn. Turns one second apart kept it at 90% of a core while
+# the agent had nothing to do at all. Whatever cannot wait this long wakes the
+# loop early (``wake_due``); what can (the sync timer, a cooldown that ran
+# out, a folder that came back) is late by this much at most.
+IDLE_MAX = 30.0
+# How often a wait looks for a reason to end early. Cheap: one query on jobs.
+IDLE_CHECK = 1.0
 _PHASES = {"sync": "syncing", "albums": "albums", "delete": "deleting", "offload": "offloading",
            "fetch": "fetching"}
 
@@ -115,10 +127,15 @@ class Agent:
             return False
         return not jobs.running_elsewhere(REMOTE_KINDS)
 
-    def handle_jobs(self, db) -> int:
+    def claimable(self) -> list[str]:
+        """The kinds of job the loop would take now."""
         kinds = ["scan", "preview", "reindex"]
         if self.remote_free():
             kinds += REMOTE_KINDS
+        return kinds
+
+    def handle_jobs(self, db) -> int:
+        kinds = self.claimable()
         handled = 0
         for _ in range(JOBS_PER_TURN):
             job = jobs.claim(kinds)
@@ -238,12 +255,49 @@ class Agent:
             log(f"scan: {result.summary} ({time.monotonic() - started:.1f} s)")
         return result
 
-    def scan_due(self) -> bool:
+    def scan_due(self, *, peek: bool = False) -> bool:
+        """Whether the turn should scan. ``peek`` only asks: the end of a sync
+        stays noted for the turn that will scan for it."""
         if self._sync_ended:
-            self._sync_ended = False
+            if not peek:
+                self._sync_ended = False
             return True
         interval = SCAN_WHILE_SYNCING if self.syncing else float(self.settings.agent_scan_interval)
         return self._scan_requested or time.monotonic() - self._last_scan >= interval
+
+    # --- waiting while there is nothing to do ------------------------------------
+
+    def wake_due(self) -> bool:
+        """Whether a wait between idle turns should end now.
+
+        A conversion in flight is polled every turn and a requested one starts
+        from a turn, so neither waits. Nor does a job somebody queued: the
+        Sync button and opening a video are the UI asking. A job the loop
+        cannot take yet (a delete while a sync runs) does not count, or it
+        would wake the loop every second until the sync ends.
+        """
+        if self.pipeline.previews.busy or self.scan_due(peek=True):
+            return True
+        queued = jobs.queued_kinds()
+        if not queued:
+            return False
+        return bool(queued & set(self.claimable()))
+
+    def idle_wait(self, seconds: float) -> None:
+        deadline = time.monotonic() + seconds
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(IDLE_CHECK, left))
+            try:
+                if self.wake_due():
+                    return
+            except Exception:  # noqa: BLE001 - the turn will say what is wrong
+                # The database went away mid-wait. Waking is the safe answer:
+                # the turn that follows fails and the loop's own handling of
+                # that (log once, wait five seconds) takes over.
+                return
 
     # --- the loop ---------------------------------------------------------------
 
@@ -290,6 +344,7 @@ class Agent:
                 log(f"albums: last refresh over a day ago, queued job {job.id}")
         self.heartbeat.start()
         failing = ""
+        idle = 0.0
         try:
             while True:
                 try:
@@ -307,8 +362,11 @@ class Agent:
                     failing = reason
                     time.sleep(5.0)
                     continue
-                if not work:
-                    time.sleep(1.0)
+                if work:
+                    idle = 0.0
+                    continue
+                idle = min(IDLE_MAX, max(1.0, idle * 2))
+                self.idle_wait(idle)
         finally:
             self.shutdown()
 

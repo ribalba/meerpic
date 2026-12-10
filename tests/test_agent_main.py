@@ -173,6 +173,87 @@ def test_scan_interval_is_shorter_while_syncing(db, lib, agent):
 
 
 @needs_db
+def test_idle_turns_wait_longer_and_longer(db, lib, agent, monkeypatch):
+    # Work, then nothing seven times, then work, then nothing once more.
+    script = iter([3, 0, 0, 0, 0, 0, 0, 0, 2, 0])
+    waits = []
+
+    def turn():
+        try:
+            return next(script)
+        except StopIteration:
+            raise KeyboardInterrupt from None
+
+    monkeypatch.setattr(agent, "turn", turn)
+    monkeypatch.setattr(agent, "idle_wait", waits.append)
+    monkeypatch.setattr(agent.heartbeat, "start", lambda: None)
+    with pytest.raises(KeyboardInterrupt):
+        agent.run_forever()
+    assert waits == [1.0, 2.0, 4.0, 8.0, 16.0, main.IDLE_MAX, main.IDLE_MAX, 1.0]
+
+
+@needs_db
+def test_an_idle_wait_ends_for_work_that_cannot_wait(db, lib, agent, monkeypatch):
+    agent._scan_requested = False
+    agent._last_scan = time.monotonic()
+    assert not agent.wake_due()
+    # A sync somebody started while a delete runs waits for the delete: it
+    # must not wake the loop every second until then.
+    monkeypatch.setattr(agent, "remote_free", lambda: False)
+    jobs.create("sync")
+    assert not agent.wake_due()
+    # A video somebody opened does.
+    jobs.create("preview", {"photo_id": 1})
+    assert agent.wake_due()
+    # So does a scan that is due, and the end of a sync, which stays noted
+    # for the turn that scans for it.
+    db.execute(Job.__table__.delete())
+    db.commit()
+    assert not agent.wake_due()
+    agent._sync_ended = True
+    assert agent.wake_due()
+    assert agent.scan_due() and not agent._sync_ended
+
+    # The wait itself: whole when nothing comes, cut short when something does.
+    clock = [0.0]
+    monkeypatch.setattr(main.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(main.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(agent, "wake_due", lambda: False)
+    agent.idle_wait(4.5)
+    assert clock[0] == 4.5
+    clock[0] = 0.0
+    monkeypatch.setattr(agent, "wake_due", lambda: clock[0] >= 2)
+    agent.idle_wait(main.IDLE_MAX)
+    assert clock[0] == 2.0
+
+
+@needs_db
+def test_heartbeat_counts_less_often_while_idle(db, lib, agent, monkeypatch):
+    counted = []
+    monkeypatch.setattr("agent.pipeline.pending", lambda db, s: counted.append(1) or {"meta": 0})
+    clock = [1000.0]
+    monkeypatch.setattr(status.time, "monotonic", lambda: clock[0])
+    phase = ["thumbnails"]
+    agent.heartbeat.phase = lambda: phase[0]
+    agent.heartbeat.beat()
+    clock[0] += status.COUNT_EVERY
+    agent.heartbeat.beat()
+    assert len(counted) == 2                    # busy: every ten seconds
+    phase[0] = "idle"
+    agent.heartbeat.beat()
+    assert len(counted) == 3                    # going idle counts at once
+    clock[0] += status.COUNT_EVERY
+    agent.heartbeat.beat()
+    assert len(counted) == 3                    # idle: not every ten seconds
+    clock[0] += status.COUNT_IDLE_EVERY
+    agent.heartbeat.beat()
+    assert len(counted) == 4
+    phase[0] = "meta"
+    agent.heartbeat.beat()
+    assert len(counted) == 5                    # back to work counts at once
+
+
+@needs_db
 def test_heartbeat(db, lib, agent):
     agent.heartbeat.beat()
     value = db.get(Setting, status.KEY).value

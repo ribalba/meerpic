@@ -42,6 +42,13 @@ def tail(text: str, cap: int = LOG_CAP) -> str:
     return cut[nl + 1:] if 0 <= nl < len(cut) - 1 else cut
 
 
+def queued_kinds() -> set[str]:
+    """The kinds of job waiting to be claimed. The idle loop asks this every
+    second, so it is one small query that locks nothing."""
+    with SessionLocal() as db:
+        return set(db.scalars(select(Job.kind).where(Job.status == "queued").distinct()))
+
+
 def claim(kinds: Iterable[str]) -> Job | None:
     """Take the oldest queued job of one of ``kinds`` and mark it running.
 
