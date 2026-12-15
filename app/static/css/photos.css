@@ -173,6 +173,7 @@ button { font-family: inherit; color: inherit; }
 .link { background: none; border: 0; color: var(--accent); cursor: pointer; font-size: .76rem; padding: 0; }
 .link:hover { text-decoration: underline; }
 .st-head .link { margin-left: auto; font-weight: 400; }
+.st-away .link { margin-left: auto; flex: none; }
 .st-sep { height: 1px; background: var(--border); margin: .15rem 0; }
 
 .shortcut-box { border-top: 1px solid var(--border); padding: .3rem .55rem .5rem;

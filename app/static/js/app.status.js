@@ -332,13 +332,36 @@ App.status = (() => {
   /* A library folder that is not there right now, a network share away from
      home. Its photos are out of the grid until it is back, and this says so,
      or the grid would just look smaller. */
-  function away(s) {
-    return (s.offline || []).map((o) => el("div", {
+  function awayLine(o) {
+    return el("div", {
       class: "st-line",
       title: `${o.path} cannot be reached. Its photos come back as soon as it can.`,
     },
     el("span", { class: "st-dot stalled" }),
-    el("span", { text: o.photos ? `${o.root} not reachable · ${App.fmt.plural(o.photos, "photo")} hidden` : `${o.root} not reachable` })));
+    el("span", { text: o.photos ? `${o.root} not reachable · ${App.fmt.plural(o.photos, "photo")} hidden` : `${o.root} not reachable` }));
+  }
+
+  /* Up to AWAY_LINES folders get a line each. More than that (everything on
+     a share that is away from home) fold into one line that opens on a click,
+     or they would push everything else out of the sidebar. */
+  const AWAY_LINES = 2;
+  let awayOpen = false;
+
+  function away(s) {
+    const list = s.offline || [];
+    if (list.length <= AWAY_LINES) return list.map(awayLine);
+    const photos = list.reduce((n, o) => n + (Number(o.photos) || 0), 0);
+    const text = `${App.fmt.n(list.length)} folders not reachable${photos ? ` · ${App.fmt.plural(photos, "photo")} hidden` : ""}`;
+    const toggle = el("button", {
+      class: "link", type: "button", text: awayOpen ? "Hide" : "Show",
+      onclick: () => { awayOpen = !awayOpen; if (last) paint(last); },
+    });
+    const nodes = [el("div", {
+      class: "st-line st-away",
+      title: `${list.map((o) => o.path).join("\n")}\n\nTheir photos come back as soon as they can be reached.`,
+    }, el("span", { class: "st-dot stalled" }), el("span", { text }), toggle)];
+    if (awayOpen) nodes.push(...list.map(awayLine));
+    return nodes;
   }
 
   function paint(s) {
