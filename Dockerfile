@@ -3,14 +3,6 @@
 # nothing it does needs them.
 FROM python:3.14-slim
 
-ARG MEERPIC_VERSION=0.0.0
-
-LABEL org.opencontainers.image.title="meerpic-server" \
-      org.opencontainers.image.description="meerpic: your iCloud photos, searchable, on your own machine" \
-      org.opencontainers.image.source="https://github.com/ribalba/meerpic" \
-      org.opencontainers.image.licenses="AGPL-3.0-or-later" \
-      org.opencontainers.image.version="${MEERPIC_VERSION}"
-
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
@@ -18,7 +10,18 @@ WORKDIR /app
 
 # Dependencies first, so a source edit does not re-resolve the world.
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+# The cache mount keeps downloaded packages between builds and out of the image.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install -r requirements.txt
+
+# Below the dependency steps, because a new version number invalidates every
+# RUN that follows its ARG.
+ARG MEERPIC_VERSION=0.0.0
+LABEL org.opencontainers.image.title="meerpic-server" \
+      org.opencontainers.image.description="meerpic: your iCloud photos, searchable, on your own machine" \
+      org.opencontainers.image.source="https://github.com/ribalba/meerpic" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later" \
+      org.opencontainers.image.version="${MEERPIC_VERSION}"
 
 COPY core /app/core
 COPY app /app/app

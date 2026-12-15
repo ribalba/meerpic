@@ -9,7 +9,6 @@
 # that look right on an ordinary screen.
 FROM python:3.14-slim
 
-ARG MEERPIC_VERSION=0.0.0
 # iCloud Photos arrived in rclone's iclouddrive backend in 1.74; Debian's
 # packaged rclone is older than that, so the release binary is fetched and
 # checked against its published SHA-256.
@@ -18,17 +17,14 @@ ARG RCLONE_SHA256_AMD64=dbee7ccd7a5d617e4ed4cd4555c16669b511abfe8d31164f61be35ac
 ARG RCLONE_SHA256_ARM64=8f8d47446e061f80c3256659fe8e21f56d72d96aaefe1275d088ea5eb6b42aa7
 ARG TARGETARCH
 
-LABEL org.opencontainers.image.title="meerpic-agent" \
-      org.opencontainers.image.description="Indexer and iCloud sync for meerpic: exiftool, ffmpeg, rclone, SigLIP" \
-      org.opencontainers.image.source="https://github.com/ribalba/meerpic" \
-      org.opencontainers.image.licenses="AGPL-3.0-or-later" \
-      org.opencontainers.image.version="${MEERPIC_VERSION}"
-
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
+# The .deb files are cached between builds. They need a directory of their own,
+# because the base image empties apt's default one after every install.
+RUN --mount=type=cache,target=/var/cache/debs,sharing=locked \
+    apt-get update \
+ && apt-get -o Dir::Cache::archives=/var/cache/debs install -y --no-install-recommends \
       ffmpeg libimage-exiftool-perl ca-certificates curl unzip \
  && rm -rf /var/lib/apt/lists/*
 
@@ -50,7 +46,18 @@ RUN set -eu; \
 WORKDIR /app
 
 COPY agent/requirements.txt /app/agent/requirements.txt
-RUN pip install --no-cache-dir -r /app/agent/requirements.txt
+# The cache mount keeps downloaded packages between builds and out of the image.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install -r /app/agent/requirements.txt
+
+# Below the dependency steps, because a new version number invalidates every
+# RUN that follows its ARG.
+ARG MEERPIC_VERSION=0.0.0
+LABEL org.opencontainers.image.title="meerpic-agent" \
+      org.opencontainers.image.description="Indexer and iCloud sync for meerpic: exiftool, ffmpeg, rclone, SigLIP" \
+      org.opencontainers.image.source="https://github.com/ribalba/meerpic" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later" \
+      org.opencontainers.image.version="${MEERPIC_VERSION}"
 
 COPY core /app/core
 COPY agent /app/agent
