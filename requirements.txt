@@ -15,7 +15,7 @@ pgvector==0.5.1             # the vector column type, both halves
 tzdata==2026.6              # IANA zones on hosts that ship none (containers)
 
 # Photo-specific
-pillow==12.3.0              # thumbnails on demand, HEIC -> JPEG for display and sharing
+pillow==13.0.0              # thumbnails on demand, HEIC -> JPEG for display and sharing
 pillow-heif==1.9.0          # HEIC/HEIF decoding: every iPhone photo since 2017
 fastembed==0.9.1            # turns the words of a search into the photos' vector space (ONNX, no torch)
 numpy==2.5.4
