@@ -72,6 +72,12 @@ updates:
     labels: ["dependencies", "docker"]
     commit-message:
       prefix: "deps"
+    # fastembed needs onnxruntime, and that had no Python 3.15 wheel in December
+    # 2026, so neither image builds on it. The tests run on 3.14 and would not
+    # notice. Take this out once onnxruntime has one.
+    ignore:
+      - dependency-name: "python"
+        versions: [">= 3.15, < 3.16"]
     groups:
       base-images-minor-patch:
         patterns: ["*"]
