@@ -10,7 +10,7 @@ uvicorn[standard]==0.54.0
 sqlalchemy==2.1.10
 pydantic==2.14.4
 pydantic-settings==2.16.4
-psycopg[binary]==3.3.6
+psycopg[binary]==3.3.10
 pgvector==0.5.1             # the vector column type, both halves
 tzdata==2026.6              # IANA zones on hosts that ship none (containers)
 
